@@ -62,9 +62,16 @@ export class FightCapture {
   }
 
   #removedLater(combatant) {
-    const uuid = combatant.token?.actor?.uuid ?? combatant.actor?.uuid;
-    // Only the uuid is trusted here: with the token already gone, combatant.actor can fall
-    // back to the base actor, whose HP is not this combatant's.
+    // Only the uuid is trusted here: with the token already gone, combatant.actor falls back
+    // to the base actor, which for an unlinked token is neither this combatant nor its HP.
+    // An unlinked token's own actor was "Scene.<id>.Token.<id>.Actor.<id>"; if the session
+    // knows that one, it is the combatant.
+    let uuid = combatant.token?.actor?.uuid;
+    if (!uuid) {
+      const { sceneId, tokenId, actorId } = combatant;
+      const unlinked = sceneId && tokenId && actorId ? `Scene.${sceneId}.Token.${tokenId}.Actor.${actorId}` : null;
+      uuid = unlinked && this.#store.data?.actors?.[unlinked] ? unlinked : combatant.actor?.uuid;
+    }
     if (!uuid) return;
     this.#store.recordEvent(EVENT_TYPE.REMOVED, { actorUuid: uuid, hp: null, round: combatant.combat?.round ?? null });
   }

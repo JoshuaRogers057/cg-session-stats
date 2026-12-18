@@ -330,10 +330,12 @@ export class SessionStore {
    * One record per combatant per fight, however many hooks report the same removal.
    */
   #ingestRemoved(raw) {
+    // The fight first: everyone in one is already known, and looking up an actor that is not
+    // in a fight would add it to the session's roster for nothing.
+    const f = raw.actorUuid ? this.#liveFightOf(raw.actorUuid) : null;
+    if (f === null) return;
     const who = this.#knownOrResolve(raw.actorUuid);
     if (!who) return debugLog("Dropped removal, actor unknown", raw);
-    const f = this.#liveFightOf(who.uuid);
-    if (f === null) return;
     const already = this.#data.events.some((e) => e.e === EVENT_TYPE.REMOVED && e.g === who.uuid && e.f === f);
     if (already) return;
 

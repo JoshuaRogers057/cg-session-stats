@@ -262,8 +262,13 @@ function tokenBarVerdict(passed) {
   return null;
 }
 
-/** Token sets on the workflow are rebuilt from UUIDs, so compare by UUID not identity. */
+/**
+ * Token sets on the workflow are rebuilt from UUIDs, so compare by UUID not identity.
+ * Members are Tokens up to Midi 14.7 and TokenDocuments from 14.8; a document is used as it
+ * is, since Midi logs a deprecation warning for reading `.document` off one.
+ */
 function tokenUuid(token) {
+  if (token instanceof foundry.documents.BaseToken) return token.uuid ?? null;
   return token?.document?.uuid ?? token?.uuid ?? null;
 }
 
