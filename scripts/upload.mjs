@@ -1,9 +1,13 @@
-import { MODULE_ID, SETTING, HOOK, UPLOAD_URL, UPLOAD_KEY, UPLOAD_SCHEMA, debugLog } from "./constants.mjs";
+import { MODULE_ID, SETTING, HOOK, UPLOAD_URL, UPLOAD_KEY, UPLOAD_SCHEMA, debugLog, isRecorder } from "./constants.mjs";
 
 const RETRY_INTERVAL_MS = 30 * 60 * 1000;
 // Each queued item is a whole raw session (a few hundred KB at most), kept in a world
 // setting, so the queue stays short. In practice it holds one session for a few seconds.
 const MAX_QUEUED = 10;
+
+// What #post reports when a session did not go through.
+const OFFLINE = "offline";
+const REJECTED = "rejected";
 
 /**
  * Sends every finished session to the Champions Guild website for balance research, with
@@ -26,6 +30,9 @@ export class StatsUploader {
   #sending = false;
   #sendAgain = false;
   #warned = false;
+  // Every change to the queue setting runs after the previous one has been saved, so a
+  // session queued while a send is finishing can't be overwritten by the send's own save.
+  #queueLock = Promise.resolve();
 
   constructor(store) {
     this.#store = store;
@@ -33,6 +40,7 @@ export class StatsUploader {
 
   registerHooks() {
     if (!game.user.isGM || !UPLOAD_URL) return;
+    // SESSION_ENDED only fires on the recorder, which is the only GM that sends.
     Hooks.on(HOOK.SESSION_ENDED, () => this.#onSessionEnded());
     this.#showNoticeOnce();
     this.#send();
@@ -40,7 +48,7 @@ export class StatsUploader {
   }
 
   get #enabled() {
-    return !!UPLOAD_URL && game.settings.get(MODULE_ID, SETTING.SHARE_STATS);
+    return !!UPLOAD_URL && isRecorder() && game.settings.get(MODULE_ID, SETTING.SHARE_STATS);
   }
 
   async #onSessionEnded() {
@@ -49,9 +57,7 @@ export class StatsUploader {
     if (!payload) return;
 
     // Replaces any earlier copy of the same session rather than queueing it twice.
-    const queue = this.#queue().filter((p) => p.sessionId !== payload.sessionId);
-    queue.push(payload);
-    await this.#saveQueue(queue.slice(-MAX_QUEUED));
+    await this.#changeQueue((queue) => [...queue.filter((p) => p.sessionId !== payload.sessionId), payload].slice(-MAX_QUEUED));
     await this.#send();
   }
 
@@ -82,11 +88,19 @@ export class StatsUploader {
     return (game.settings.get(MODULE_ID, SETTING.UPLOAD_QUEUE)?.items ?? []).filter((p) => p?.schema === UPLOAD_SCHEMA);
   }
 
-  #saveQueue(items) {
-    return game.settings.set(MODULE_ID, SETTING.UPLOAD_QUEUE, { items });
+  /** Reads the queue as saved, changes it, saves it; one change at a time (see #queueLock). */
+  #changeQueue(change) {
+    const run = this.#queueLock.then(() => game.settings.set(MODULE_ID, SETTING.UPLOAD_QUEUE, { items: change(this.#queue()) }));
+    this.#queueLock = run.catch(() => {});
+    return run;
   }
 
-  /** Sends the queue oldest first, stopping at the first failure so order is kept. */
+  /**
+   * Sends the queue oldest first. A network failure stops the round (nothing will get
+   * through, and order is kept for the next try). A session the website answered with an
+   * error it didn't explain (a proxy's 413 or 500 page) stays queued for the next round, but
+   * the sessions behind it still go now, so one bad session can't hold back every later one.
+   */
   async #send() {
     if (!this.#enabled) return;
     // A session queued while a send is under way (auto-end at login does exactly this) goes
@@ -97,16 +111,21 @@ export class StatsUploader {
     }
     this.#sending = true;
     try {
-      let queue = this.#queue();
-      while (queue.length) {
-        const payload = queue[0];
+      const tried = new Set();
+      for (;;) {
+        const payload = this.#queue().find((p) => !tried.has(p.sessionId));
+        if (!payload) break;
+        tried.add(payload.sessionId);
         const outcome = await this.#post(payload);
-        if (!outcome) {
+        if (outcome === OFFLINE) {
           this.#warnOnce();
           return;
         }
-        queue = this.#queue().filter((p) => p.sessionId !== payload.sessionId);
-        await this.#saveQueue(queue);
+        if (outcome === REJECTED) {
+          this.#warnOnce();
+          continue;
+        }
+        await this.#changeQueue((queue) => queue.filter((p) => p.sessionId !== payload.sessionId));
         debugLog("Upload finished", payload.sessionId, outcome);
 
         // Safely filed elsewhere, so starting the next session needn't warn about it. A
@@ -123,7 +142,10 @@ export class StatsUploader {
     }
   }
 
-  /** "sent", "dropped" (the receiver will never take it), or false to try again later. */
+  /**
+   * "sent"; "dropped" (the receiver will never take it); REJECTED (it answered with an
+   * error, try this one again later); or OFFLINE (no answer at all).
+   */
   async #post(payload) {
     try {
       // text/plain keeps this a "simple" request with no CORS preflight (the key travels in
@@ -145,10 +167,10 @@ export class StatsUploader {
         return "dropped";
       }
       debugLog("Upload rejected", result);
-      return false;
+      return REJECTED;
     } catch (err) {
       debugLog("Upload failed", err);
-      return false;
+      return OFFLINE;
     }
   }
 

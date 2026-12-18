@@ -1,4 +1,17 @@
-import { EVENT_TYPE, MANUAL_SOURCE, NOT_TRACKED, ROLL_VERDICT, HOOK } from "./constants.mjs";
+import { EVENT_TYPE, MANUAL_SOURCE, NOT_TRACKED, ROLL_VERDICT, HOOK, isRecorder } from "./constants.mjs";
+import { relayGmAction } from "./socket.mjs";
+
+/**
+ * The queue entry a resolve refers to. Without `expect` (the recorder's own window) the index
+ * is exact. With it (relayed from another GM), the entry at that index must still be the one
+ * described, else it is looked up by its time and content; null when it is already settled.
+ */
+function findEntry(events, index, isEntry, expect, sameContent) {
+  const at = events[index];
+  if (!expect) return isEntry(at) ? at : null;
+  const matches = (e) => isEntry(e) && e.t === expect.t && sameContent(e);
+  return matches(at) ? at : events.find(matches) ?? null;
+}
 
 /**
  * A thin view over SessionStore's events, not a separate list: an HP event is "in the
@@ -61,15 +74,23 @@ export class AttributionQueue {
   }
 
   /**
-   * actorUuid may be a real actor UUID or the MANUAL_SOURCE sentinel. GM-only, and
-   * deliberately not relayed: the GM is the only legitimate resolver, so a non-GM caller
-   * (the module API is reachable from any console) simply does nothing.
+   * actorUuid may be a real actor UUID or the MANUAL_SOURCE sentinel. GMs only: a player
+   * caller (the module API is reachable from any console) simply does nothing. A GM who is
+   * not the recorder sends it to the recorder, naming the entry as well as its index, since
+   * the recorder's list can be a few seconds ahead of the copy that GM is looking at.
    */
-  async resolve(index, actorUuid) {
+  async resolve(index, actorUuid, expect = null) {
     if (!game.user.isGM) return;
+    const events = this.store.data?.events ?? [];
+    const isEntry = (e) => e?.e === EVENT_TYPE.HP && e.q;
+    if (!isRecorder()) {
+      const e = events[index];
+      if (isEntry(e)) relayGmAction("attribution", "resolve", index, actorUuid, { t: e.t, g: e.g, dmg: e.dmg, heal: e.heal });
+      return;
+    }
 
-    const event = this.store.data?.events?.[index];
-    if (!event || event.e !== EVENT_TYPE.HP || !event.q) return;
+    const event = findEntry(events, index, isEntry, expect, (e) => e.g === expect.g && e.dmg === expect.dmg && e.heal === expect.heal);
+    if (!event) return;
 
     delete event.q;
     // "Not tracked" voids the event rather than sourcing it: the GM is correcting an HP
@@ -112,11 +133,18 @@ export class AttributionQueue {
   }
 
   /** verdict is one of ROLL_VERDICT. IGNORE leaves the roll counted but pass/fail-less. */
-  async resolveRoll(index, verdict) {
+  async resolveRoll(index, verdict, expect = null) {
     if (!game.user.isGM) return;
+    const events = this.store.data?.events ?? [];
+    const isEntry = (e) => e?.e === EVENT_TYPE.ROLL && e.pq;
+    if (!isRecorder()) {
+      const e = events[index];
+      if (isEntry(e)) relayGmAction("attribution", "resolveRoll", index, verdict, { t: e.t, a: e.a, d: JSON.stringify(e.d) });
+      return;
+    }
 
-    const event = this.store.data?.events?.[index];
-    if (!event || event.e !== EVENT_TYPE.ROLL || !event.pq) return;
+    const event = findEntry(events, index, isEntry, expect, (e) => e.a === expect.a && JSON.stringify(e.d) === expect.d);
+    if (!event) return;
 
     delete event.pq;
     if (verdict === ROLL_VERDICT.PASS) event.p = true;

@@ -1,4 +1,4 @@
-import { EVENT_TYPE, ROLL_CATEGORY, ROLL_TAG } from "./constants.mjs";
+import { EVENT_TYPE, ROLL_CATEGORY, ROLL_TAG, isRecorder } from "./constants.mjs";
 import { resolveAttributedActor } from "./actor-resolve.mjs";
 import { relayAmendRoll } from "./socket.mjs";
 
@@ -40,12 +40,12 @@ export class RollCapture {
     // only covers the character-sheet path. Both paths do converge on core creating one
     // chat message flagged "core.initiativeRoll" with the evaluated roll attached, so that
     // message is the single capture point covering every path exactly once.
-    // Chat messages sync to the GM, so this is GM-only; running it on every client would
-    // relay the same roll several times.
-    if (game.user.isGM) Hooks.on("createChatMessage", (message) => this.#onInitiativeMessage(message));
+    // Chat messages sync to every client, so only the recorder reads them; running it on
+    // every client would record the same roll several times.
+    Hooks.on("createChatMessage", (message) => isRecorder() && this.#onInitiativeMessage(message));
 
-    // Monk's TokenBar roll requests: see #onTokenBarCard. GM-only for the same reason.
-    if (game.user.isGM) Hooks.on("updateChatMessage", (message, changes) => this.#onTokenBarCard(message, changes));
+    // Monk's TokenBar roll requests: see #onTokenBarCard. Recorder only for the same reason.
+    Hooks.on("updateChatMessage", (message, changes) => isRecorder() && this.#onTokenBarCard(message, changes));
   }
 
   /**
@@ -211,7 +211,10 @@ export class RollCapture {
         actorUuid: resolveAttributedActor(actor).uuid,
         faces: faces.faces,
         pass: savedUuids.has(uuid),
-        dc
+        dc,
+        // Two saves by the same character with the same face (a DEX save, then concentration)
+        // would otherwise both match; the bonus tells them apart.
+        bonus: bonusOf(roll, faces)
       });
     }
   }
@@ -246,7 +249,7 @@ export class RollCapture {
   }
 
   #amend(amendment) {
-    if (game.user.isGM) this.store.queueAmendment(amendment);
+    if (isRecorder()) this.store.queueAmendment(amendment);
     else relayAmendRoll(amendment).catch((err) => console.error("cg-session-stats | Failed to relay amendment", err));
   }
 }

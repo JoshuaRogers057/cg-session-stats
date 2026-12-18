@@ -64,7 +64,11 @@ export class ConsumableCapture {
   #candidateDrop(item, count) {
     // A use just reported for this item already explains it.
     if (Date.now() - (this.#recentUses.get(item.id) ?? 0) < PAIR_WINDOW_MS) return;
-    const raw = { ...describe(item), count };
+    // A second drop while the first still waits is the same disappearance in two steps:
+    // one pending drop, counting both, not two timers racing over one slot.
+    const earlier = this.#pending.get(item.id);
+    if (earlier) clearTimeout(earlier.timer);
+    const raw = { ...describe(item), count: count + (earlier?.raw.count ?? 0) };
     const timer = setTimeout(() => {
       this.#pending.delete(item.id);
       this.#store.recordEvent(EVENT_TYPE.DROP, raw);

@@ -1,14 +1,23 @@
-import { EVENT_TYPE, HOOK, debugLog } from "./constants.mjs";
+import { EVENT_TYPE, HOOK, debugLog, isRecorder } from "./constants.mjs";
 import { resolveAttributedActor } from "./actor-resolve.mjs";
-import { relayMarkHitDie } from "./socket.mjs";
 
 // An undo (HP put back exactly as it was before a hit) only counts within this long of the hit,
 // and only for the last few hits in a row on the same actor.
 const UNDO_WINDOW_MS = 30 * 60 * 1000;
 const UNDO_MAX_HITS = 10;
 
+// A hit die or damage application waits this long for the actor update it announces. dnd5e
+// makes that update straight after its hook, so anything older is stale.
+const PENDING_MS = 5000;
+
+// The note the editing client attaches to an HP update for the recorder (see #annotate):
+// options[BEFORE_KEY] = [[actorUuid, hp, temp, hitDie, sourceUuid], ...]. A list, not an
+// object keyed by uuid, because one update operation can carry several actors and uuids
+// contain dots.
+const BEFORE_KEY = "cgssBefore";
+
 /**
- * HP is captured from the actual `updateActor` that changes it, GM-side only.
+ * HP is captured from the actual `updateActor` that changes it, on the recorder only.
  *
  * This is deliberately the single source. Midi's `workflow.damageList` describes what it
  * intends to apply, not what happened: it is rebuilt per damage-selector (so an activity
@@ -19,76 +28,102 @@ const UNDO_MAX_HITS = 10;
  *
  * Every Midi-driven application - auto-apply, the GM damage card, the damage tray - instead
  * calls `actor.update()` with `options.midi.sourceActorUuid` naming the attacker or healer,
- * and Midi resolves damage GM-side, so the GM's client always sees both the real HP change
- * and its source. Anything arriving without that (a token HP-bar edit, a trap, a macro
- * using the legacy apply path) genuinely has no source and goes to the attribution queue.
+ * and the recorder sees every actor update, so it always sees both the real HP change and
+ * its source. Anything arriving without that (a token HP-bar edit, a trap, a macro using
+ * the legacy apply path) genuinely has no source and goes to the attribution queue.
+ *
+ * Only the client making an update sees the HP from before it (`preUpdateActor` runs there
+ * alone), and only that client sees a hit die being rolled or dnd5e's own damage application.
+ * So that client notes all three on the update's options (#annotate), which travel with the
+ * update to every client, the recorder included.
  */
 export class HPCapture {
   #store;
-  #lastKnownHP = new Map(); // actorUuid -> { hp, temp }, GM-side only, reset each session
-  #ignoreNextUpdate = new Set(); // actorUuid, GM-side only (hit-die suppression)
-  // actorUuid -> recent hits in a row, oldest first: { beforeHP, beforeTemp, sourceUuid, at }.
-  // Lets an undo (HP put back exactly as it was) be told apart from healing. GM-side only.
+  #lastKnownHP = new Map(); // actorUuid -> { hp, temp }, recorder only, reset each session
+  // actorUuid -> recent hits in a row, oldest first: { beforeHP, beforeTemp, sourceUuid, at,
+  // dmg, alt }. Lets an undo (HP put back exactly as it was) be told apart from healing.
   #recentHits = new Map();
+  // On the client making the change: actorUuid -> time a hit die was rolled for it, and
+  // actorUuid -> { sourceUuid, at } for a damage application dnd5e is about to make.
+  #pendingHitDie = new Map();
+  #pendingSource = new Map();
 
   constructor(store) {
     this.#store = store;
-    Hooks.on(HOOK.SESSION_STARTED, () => this.#resetGmState());
+    Hooks.on(HOOK.SESSION_STARTED, () => this.#resetRecorderState());
   }
 
   registerHooks() {
-    Hooks.on("dnd5e.rollHitDieV2", (rolls, { subject }) => this.#onRollHitDie(subject));
-    if (game.user.isGM) {
-      Hooks.on("preUpdateActor", (actor, changes) => this.#seedBaselineGM(actor, changes));
-      Hooks.on("updateActor", (actor, changes, options) => this.#onUpdateActorGM(actor, changes, options));
-    }
-  }
-
-  /** Invoked GM-side via socket relay when any client rolls a hit die. */
-  markHitDie(actorUuid) {
-    if (actorUuid) this.#ignoreNextUpdate.add(actorUuid);
-  }
-
-  #resetGmState() {
-    this.#lastKnownHP.clear();
-    this.#ignoreNextUpdate.clear();
-    this.#recentHits.clear();
-  }
-
-  #onRollHitDie(actor) {
-    if (!actor) return;
-    if (game.user.isGM) this.markHitDie(actor.uuid);
-    else relayMarkHitDie(actor.uuid).catch((err) => console.error("cg-session-stats | Failed to relay hit die marker", err));
-  }
-
-  /**
-   * Captures an actor's HP *before* an update lands. Without this, the first HP change an
-   * actor sees in a session has no prior value to diff against and gets silently swallowed
-   * as baseline-seeding.
-   */
-  #seedBaselineGM(actor, changes) {
-    if (this.#lastKnownHP.has(actor.uuid)) return;
-    if (!touchesHP(changes)) return;
-    this.#lastKnownHP.set(actor.uuid, {
-      hp: actor.system.attributes.hp.value,
-      temp: actor.system.attributes.hp.temp ?? 0
+    // Every client: these only fire where the change is made.
+    Hooks.on("dnd5e.rollHitDieV2", (rolls, { subject }) => {
+      if (subject?.uuid) this.#pendingHitDie.set(subject.uuid, Date.now());
+    });
+    Hooks.on("dnd5e.preApplyDamage", (actor, amount, updates, options) => this.#onPreApplyDamage(actor, options));
+    Hooks.on("preUpdateActor", (actor, changes, options) => this.#annotate(actor, changes, options));
+    // Every client sees the update itself; only the recorder records it.
+    Hooks.on("updateActor", (actor, changes, options) => {
+      if (isRecorder()) this.#onUpdateActor(actor, changes, options);
     });
   }
 
-  #onUpdateActorGM(actor, changes, options) {
+  #resetRecorderState() {
+    this.#lastKnownHP.clear();
+    this.#recentHits.clear();
+  }
+
+  /**
+   * dnd5e's applyDamage (used by Midi's damage-card multiplier buttons, among others) makes
+   * its update with none of the options it was given, so Midi's `options.midi` naming the
+   * attacker is lost on the way. Kept here for #annotate to put back on the update.
+   */
+  #onPreApplyDamage(actor, options) {
+    const sourceUuid = options?.midi?.sourceActorUuid;
+    if (actor?.uuid && typeof sourceUuid === "string" && sourceUuid) {
+      this.#pendingSource.set(actor.uuid, { sourceUuid, at: Date.now() });
+    }
+  }
+
+  /**
+   * Runs on the client making the update, before it is sent. Notes the HP and temp HP from
+   * before it, whether it is a hit die's healing, and the attacker dnd5e dropped, for the
+   * recorder to read off the update. Without the before value, an actor's first HP change
+   * that the recorder didn't make itself (a player typing their HP, healing from the chat
+   * tray) would have nothing to diff against and be lost.
+   */
+  #annotate(actor, changes, options) {
+    const now = Date.now();
+    const hitDieAt = this.#pendingHitDie.get(actor.uuid);
+    this.#pendingHitDie.delete(actor.uuid);
+    const source = this.#pendingSource.get(actor.uuid);
+    this.#pendingSource.delete(actor.uuid);
+    if (!touchesHP(changes) || !options) return;
+
+    const hp = actor.system?.attributes?.hp;
+    if (!hp) return;
+    const hitDie = hitDieAt !== undefined && now - hitDieAt < PENDING_MS ? 1 : 0;
+    const sourceUuid = source && now - source.at < PENDING_MS ? source.sourceUuid : null;
+    const list = Array.isArray(options[BEFORE_KEY]) ? options[BEFORE_KEY] : [];
+    list.push([actor.uuid, hp.value, hp.temp ?? 0, hitDie, sourceUuid]);
+    options[BEFORE_KEY] = list;
+  }
+
+  #onUpdateActor(actor, changes, options) {
     if (!touchesHP(changes)) return;
 
     const newHP = actor.system.attributes.hp.value;
     const newTemp = actor.system.attributes.hp.temp ?? 0;
-    const prev = this.#lastKnownHP.get(actor.uuid);
+    const note = Array.isArray(options?.[BEFORE_KEY]) ? options[BEFORE_KEY].find((n) => n?.[0] === actor.uuid) : null;
+    // The editing client's note is the true "before"; the last value seen here is the
+    // fallback for an update that carries none (made by a client without this module).
+    const prev = note && Number.isFinite(note[1]) ? { hp: note[1], temp: Number.isFinite(note[2]) ? note[2] : 0 } : this.#lastKnownHP.get(actor.uuid);
     // The baseline has to track reality even for changes deliberately not recorded below,
     // or the next genuine change diffs against a stale value and reports a nonsense amount
     // (e.g. a long rest healing 50 would make the following 10 damage look like +40 heal).
     this.#lastKnownHP.set(actor.uuid, { hp: newHP, temp: newTemp });
 
     if (options.isRest) return void this.#recentHits.delete(actor.uuid); // rest HP restoration excluded entirely, per brief
-    if (!prev) return; // no pre-update baseline; #seedBaselineGM normally guarantees one
-    if (this.#ignoreNextUpdate.delete(actor.uuid)) return void this.#recentHits.delete(actor.uuid); // hit-die heal, excluded per brief
+    if (!prev) return; // nothing to diff against
+    if (note?.[3]) return void this.#recentHits.delete(actor.uuid); // hit-die heal, excluded per brief
 
     const deltaHP = newHP - prev.hp;
     const deltaTemp = newTemp - prev.temp;
@@ -104,7 +139,8 @@ export class HPCapture {
     if (dmg === 0 && heal === 0 && thp === 0) return;
 
     const target = resolveAttributedActor(actor);
-    const source = this.#resolveSource(options);
+    const source = this.#resolveSource(options?.midi?.sourceActorUuid ?? note?.[4]);
+    const otherBody = target.uuid !== actor.uuid;
 
     // An undo is not healing. Midi's reverse button (and its workflow undo) puts the old HP
     // back with no flag saying so - the reverse even names the attacker as the source - so
@@ -117,12 +153,12 @@ export class HPCapture {
       if (undone > 0) {
         this.#recentHits.delete(actor.uuid);
         debugLog("Damage undone", { target: actor.name, hits: undone });
-        this.#store.undoRecentDamage(target.uuid, undone);
+        this.#store.undoRecentDamage(target.uuid, hits.slice(-undone).map((h) => ({ dmg: h.dmg, alt: h.alt })));
         return;
       }
     }
     if (dmg > 0 && heal === 0 && thp === 0) {
-      hits.push({ beforeHP: prev.hp, beforeTemp: prev.temp, sourceUuid: source?.uuid ?? null, at: Date.now() });
+      hits.push({ beforeHP: prev.hp, beforeTemp: prev.temp, sourceUuid: source?.uuid ?? null, at: Date.now(), dmg, alt: otherBody });
       this.#recentHits.set(actor.uuid, hits.slice(-UNDO_MAX_HITS));
     } else {
       this.#recentHits.delete(actor.uuid); // any other change breaks the run
@@ -152,7 +188,7 @@ export class HPCapture {
       tempAfter: newTemp,
       maxAfter: actor.system.attributes.hp.max,
       // A wild shape or summon credited to its owner: these numbers are the other body's.
-      otherBody: target.uuid !== actor.uuid
+      otherBody
     });
   }
 
@@ -175,10 +211,9 @@ export class HPCapture {
     return 0;
   }
 
-  /** The attacker or healer Midi named on the update, rolled up to summoner/base actor. */
-  #resolveSource(options) {
-    const uuid = options?.midi?.sourceActorUuid;
-    if (!uuid) return null;
+  /** The attacker or healer Midi named for the update, rolled up to summoner/base actor. */
+  #resolveSource(uuid) {
+    if (!uuid || typeof uuid !== "string") return null;
     const actor = fromUuidSync(uuid);
     if (!(actor instanceof Actor)) return null;
     return resolveAttributedActor(actor);

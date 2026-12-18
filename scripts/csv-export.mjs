@@ -1,8 +1,12 @@
 import { buildExportTables } from "./export-tables.mjs";
 
 function csvEscape(value) {
-  const s = String(value);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  let s = String(value);
+  // Text a spreadsheet would run as a formula (a character named "=HYPERLINK(...)", or
+  // "@Bob") gets a leading apostrophe so it stays text. Numbers, negative ones included,
+  // are left alone.
+  if (typeof value === "string" && /^[=+\-@\t\r]/.test(s) && !Number.isFinite(Number(s))) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 function csvRow(values) {

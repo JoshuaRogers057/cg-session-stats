@@ -19,7 +19,7 @@ export function registerSocket() {
   }
   socket.register(SOCKET_ACTION.RECORD_EVENT, _gmRecordEvent);
   socket.register(SOCKET_ACTION.AMEND_ROLL, _gmAmendRoll);
-  socket.register(SOCKET_ACTION.MARK_HIT_DIE, _gmMarkHitDie);
+  socket.register(SOCKET_ACTION.GM_ACTION, _gmAction);
   return true;
 }
 
@@ -28,38 +28,50 @@ export function isSocketReady() {
 }
 
 /**
- * Send a captured event to the GM client for recording. Only the GM client ever writes
- * to storage; every other client relays through here. Called for the GM's own client too,
- * so SessionStore.recordEvent() always goes through the same path.
+ * Runs a handler on the recording client (the active GM; see isRecorder). A player uses
+ * executeAsGM, which socketlib delivers to the active GM. A GM can't: socketlib runs
+ * executeAsGM locally whenever the caller is any GM, so a second GM must address the
+ * active GM by id (executeAsUser runs locally when that is the caller itself).
+ */
+function toRecorder(action, ...args) {
+  if (!socket) return Promise.resolve();
+  if (!game.user.isGM) return socket.executeAsGM(action, ...args);
+  const recorder = game.users.activeGM;
+  if (!recorder) return Promise.resolve();
+  return socket.executeAsUser(action, recorder.id, ...args);
+}
+
+/**
+ * Send a captured event to the recorder. Only the recorder ever writes to storage; every
+ * other client relays through here.
  */
 export async function relayRecordEvent(eventData) {
-  if (!socket) return;
-  await socket.executeAsGM(SOCKET_ACTION.RECORD_EVENT, eventData);
+  await toRecorder(SOCKET_ACTION.RECORD_EVENT, eventData);
 }
 
 /**
  * Amendments originate wherever the extra information appears - Midi's save verdict on the
  * client running the workflow, death/concentration tags on the roller's client - which is
- * often not the GM. The GM holds the only copy of the data, so they must be relayed.
+ * often not the recorder. The recorder holds the only live copy of the data, so they must be
+ * relayed.
  */
 export async function relayAmendRoll(amendment) {
-  if (!socket) return;
-  await socket.executeAsGM(SOCKET_ACTION.AMEND_ROLL, amendment);
+  await toRecorder(SOCKET_ACTION.AMEND_ROLL, amendment);
 }
 
 /**
- * `dnd5e.rollHitDieV2` only fires on the client that invoked the roll (it is not part of
- * core document sync, unlike the `updateActor` it triggers). The GM's own HPCapture needs
- * to know about it regardless of who rolled, so it can suppress the resulting HP update
- * from being treated as an unattributed heal.
+ * A button a GM pressed that changes the session (end it, settle a queue entry, answer the
+ * fight-outcome question), when that GM is not the recorder. Players never get here.
  */
-export async function relayMarkHitDie(actorUuid) {
-  if (!socket) return;
-  await socket.executeAsGM(SOCKET_ACTION.MARK_HIT_DIE, actorUuid);
+export function relayGmAction(target, method, ...args) {
+  if (!game.user.isGM) return;
+  toRecorder(SOCKET_ACTION.GM_ACTION, { target, method, args }).catch((err) =>
+    console.error(`${MODULE_ID} | Failed to relay ${target}.${method} to the recording GM`, err)
+  );
 }
 
-// These handlers only ever execute on the GM's client (invoked via executeAsGM), so it's
-// safe to reach into the live module API without an isGM guard.
+// Run on the recorder. Each entry point re-checks isRecorder itself, so a message that
+// arrives just after the recording GM changed is dropped rather than written twice.
 function _gmRecordEvent(eventData) {
   const api = game.modules.get(MODULE_ID).api;
   if (!api?.store) return debugLog("Dropped event, store not ready", eventData);
@@ -71,7 +83,19 @@ function _gmAmendRoll(amendment) {
   api?.store?.queueAmendment(amendment);
 }
 
-function _gmMarkHitDie(actorUuid) {
+// Only these may be called from another client, and only by a GM: socketlib lets any
+// client send any registered message, so the sender is checked here, not trusted.
+const GM_ACTIONS = {
+  store: ["startSession", "endSession", "discardSession", "markExported", "setFightOutcome"],
+  attribution: ["resolve", "resolveRoll"]
+};
+
+function _gmAction({ target, method, args } = {}) {
+  const sender = game.users.get(this?.socketdata?.userId);
+  if (!sender?.isGM) return debugLog("Refused session change from a non-GM", sender?.name);
+  if (!GM_ACTIONS[target]?.includes(method)) return debugLog("Refused unknown session change", target, method);
   const api = game.modules.get(MODULE_ID).api;
-  api?.hpCapture?.markHitDie(actorUuid);
+  const obj = api?.[target];
+  if (typeof obj?.[method] !== "function") return;
+  return obj[method](...(Array.isArray(args) ? args : []));
 }

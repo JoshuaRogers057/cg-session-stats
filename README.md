@@ -103,4 +103,4 @@ What is sent: the session and world names, the Foundry server's address, the GM'
 
 PCs appear as individual rows keyed on actor UUID, so renaming someone mid-session doesn't split them into two rows. NPCs aggregate by name — six unlinked goblins are one "Goblin" row — and are hidden behind the **NPCs** checkbox by default.
 
-Recording is driven from whichever client performs a roll, but only the GM's client ever writes data, so nothing is double-counted with several players connected.
+Recording is driven from whichever client performs a roll, but only one client ever writes data: the active GM (Foundry's `game.users.activeGM`, the same GM socketlib relays to). Nothing is double-counted with several players connected, or with an Assistant GM or a second GM logged in. Any GM can still start or end the session, settle queue entries and answer the fight-outcome question; those clicks are sent to the recording GM. If the recording GM leaves, the next active GM carries on from the last save.

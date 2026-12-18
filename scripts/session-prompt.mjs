@@ -1,4 +1,4 @@
-import { MODULE_ID, SETTING, debugLog } from "./constants.mjs";
+import { MODULE_ID, SETTING, debugLog, isRecorder } from "./constants.mjs";
 import { startSessionFlow } from "./chat-controls.mjs";
 
 const SNOOZE_MS = 60 * 60 * 1000;
@@ -37,7 +37,9 @@ export class SessionPrompt {
   }
 
   #onChatMessage(message) {
-    if (!message.rolls?.length) return;
+    // One reminder per table: with two GMs on, only the recording GM is asked, so two
+    // answers can't start two sessions over each other.
+    if (!isRecorder() || !message.rolls?.length) return;
     // Strictly a player's own roll: `isGM === false` rather than falsy, so a message with
     // no resolvable author never counts.
     if (message.author?.isGM !== false) return;

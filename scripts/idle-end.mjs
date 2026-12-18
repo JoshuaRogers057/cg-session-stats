@@ -1,4 +1,4 @@
-import { MODULE_ID, SETTING, debugLog } from "./constants.mjs";
+import { MODULE_ID, SETTING, debugLog, isRecorder } from "./constants.mjs";
 
 const CHECK_INTERVAL_MS = 60 * 1000;
 
@@ -29,7 +29,8 @@ export class IdleEnd {
   }
 
   #check() {
-    if (!this.#store.isRecording) return;
+    // Only the recorder: another GM's copy can lag behind it, and two GMs must not both end it.
+    if (!isRecorder() || !this.#store.isRecording) return;
 
     const hours = game.settings.get(MODULE_ID, SETTING.AUTO_END_HOURS);
     if (!hours) return; // 0 turns auto-end off

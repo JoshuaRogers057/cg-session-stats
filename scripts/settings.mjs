@@ -1,4 +1,4 @@
-import { MODULE_ID, SETTING, HOOK } from "./constants.mjs";
+import { MODULE_ID, SETTING, HOOK, isRecorder } from "./constants.mjs";
 
 export function registerSettings() {
   game.settings.register(MODULE_ID, SETTING.SESSION_DATA, {
@@ -53,7 +53,7 @@ export function registerSettings() {
     // Turning sharing off also drops anything still waiting to be sent: "off" should mean
     // nothing more leaves this world, including sessions that ended while it was on.
     onChange: (value) => {
-      if (!value && game.user.isGM) game.settings.set(MODULE_ID, SETTING.UPLOAD_QUEUE, { items: [] });
+      if (!value && isRecorder()) game.settings.set(MODULE_ID, SETTING.UPLOAD_QUEUE, { items: [] });
     }
   });
 

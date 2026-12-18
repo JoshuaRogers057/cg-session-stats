@@ -64,8 +64,21 @@ export const UPLOAD_SCHEMA = 2;
 export const SOCKET_ACTION = {
   RECORD_EVENT: "recordEvent",
   AMEND_ROLL: "amendRoll",
-  MARK_HIT_DIE: "markHitDie"
+  GM_ACTION: "gmAction"
 };
+
+/**
+ * The one client that records and saves the session: the active GM, the same user socketlib
+ * delivers relayed events to. With an Assistant GM or a second GM logged in, every GM client
+ * sees the same document changes, so if each kept its own copy they would record everything
+ * twice, miss each other's relayed player rolls, and overwrite each other's saves. Every other
+ * GM behaves like a player for capture (relays what only its own client sees) and sends its
+ * button clicks (end session, settle a queue entry) to the recorder. Checked at the moment of
+ * use, not at load: if the recording GM leaves, the next active GM takes over.
+ */
+export function isRecorder() {
+  return !!game.user?.isActiveGM;
+}
 
 /** Verdicts for resolving a roll whose pass/fail the system never reported. */
 export const ROLL_VERDICT = {

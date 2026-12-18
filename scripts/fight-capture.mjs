@@ -1,4 +1,4 @@
-import { EVENT_TYPE } from "./constants.mjs";
+import { EVENT_TYPE, isRecorder } from "./constants.mjs";
 import { resolveAttributedActor } from "./actor-resolve.mjs";
 import { hpSnapshot } from "./actor-info.mjs";
 
@@ -13,9 +13,10 @@ import { hpSnapshot } from "./actor-info.mjs";
  *   damage or save): the sign a GM adjusted a fight on the fly.
  *
  * Every report goes through SessionStore.recordEvent, which keeps only what concerns a
- * combatant of a running fight. Removals and deaths are watched on the GM's client, which
- * sees every document change; stat edits on whichever client made the edit, since only that
- * client sees the values from before it.
+ * combatant of a running fight. Deaths are watched on the recorder (the active GM), which
+ * sees every document change; removals where the deletion is made, with the recorder as a
+ * fallback; stat edits on whichever client made the edit, since only that client sees the
+ * values from before it.
  */
 export class FightCapture {
   #store;
@@ -32,20 +33,19 @@ export class FightCapture {
     Hooks.on("updateActor", (actor, changes, options) => this.#compareActor(actor, changes, options));
     Hooks.on("updateItem", (item, changes, options, userId) => this.#onItemUpdated(item, changes, options, userId));
 
-    if (!game.user.isGM) return;
-
     // Removals. A deleted token takes its combatant with it, so the token hook is the last
     // moment an unlinked actor and its HP exist. Taking a combatant off the tracker without
-    // deleting the token comes through preDeleteCombatant. Both "pre" hooks only run for the
-    // GM's own deletions; deleteCombatant (seen by every client) covers anyone else's, using
+    // deleting the token comes through preDeleteCombatant. Both "pre" hooks only run on the
+    // client doing the deleting, so they run everywhere and relay; deleteCombatant (seen by
+    // every client) is the recorder's fallback for a deletion made without this module, using
     // the last HP the store saw. The store keeps one removal per combatant per fight.
-    Hooks.on("preDeleteToken", (token) => this.#removed(token.actor, token.combatant?.combat ?? null));
+    Hooks.on("preDeleteToken", (token) => this.#removed(token.actor, combatOfToken(token)));
     Hooks.on("preDeleteCombatant", (combatant) => this.#removed(combatant.actor, combatant.combat));
-    Hooks.on("deleteCombatant", (combatant) => this.#removedLater(combatant));
+    Hooks.on("deleteCombatant", (combatant) => isRecorder() && this.#removedLater(combatant));
 
-    // Deaths.
-    Hooks.on("updateActor", (actor, changes) => this.#checkDeathSaves(actor, changes));
-    Hooks.on("createActiveEffect", (effect) => this.#checkDeadCondition(effect));
+    // Deaths: seen by every client, recorded once.
+    Hooks.on("updateActor", (actor, changes) => isRecorder() && this.#checkDeathSaves(actor, changes));
+    Hooks.on("createActiveEffect", (effect) => isRecorder() && this.#checkDeadCondition(effect));
   }
 
   // --- Removals ---------------------------------------------------------------
@@ -147,7 +147,17 @@ export class FightCapture {
   }
 }
 
-const ITEM_STAT_PATH = /^system\.(activities\..*\.(attack|damage|save|healing)|damage|attack|save|armor|magicalBonus)\b/;
+/**
+ * The running combat this token is in. TokenDocument#combatant only searches the combat the
+ * GM is viewing, so a token deleted from another scene's fight would lose its round.
+ */
+function combatOfToken(token) {
+  const sceneId = token.parent?.id;
+  const inCombat = (c) => c.combatants.some((cb) => cb.tokenId === token.id && (!cb.sceneId || cb.sceneId === sceneId));
+  return game.combats?.find((c) => c.started && inCombat(c)) ?? token.combatant?.combat ?? null;
+}
+
+const ITEM_STAT_PATH =/^system\.(activities\..*\.(attack|damage|save|healing)|damage|attack|save|armor|magicalBonus)\b/;
 
 function touchesStats(changes) {
   const flat = Object.keys(foundry.utils.flattenObject(changes));

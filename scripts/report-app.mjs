@@ -368,6 +368,9 @@ export class ReportApp extends HandlebarsApplicationMixin(ApplicationV2) {
       this.#hookIds.push([hook, Hooks.on(hook, refreshTop)]);
     }
     this.#tickInterval = setInterval(() => {
+      // The tick only moves the clock. Redrawing the header rebuilds the queues too, which
+      // would snap shut an attribution dropdown the GM has open, so it waits for them.
+      if (this.element?.contains(document.activeElement) && document.activeElement.matches("select")) return;
       if (this.rendered && this.#store.isRecording) refreshTop();
     }, 15000);
   }
@@ -377,6 +380,9 @@ export class ReportApp extends HandlebarsApplicationMixin(ApplicationV2) {
     for (const [hook, id] of this.#hookIds) Hooks.off(hook, id);
     this.#hookIds = [];
     if (this.#tickInterval) clearInterval(this.#tickInterval);
+    // The window is reused, so the next open must work the tables out afresh: they refresh
+    // on open (and with the Refresh control), never while the window is up.
+    this.#hasComputed = false;
   }
 }
 

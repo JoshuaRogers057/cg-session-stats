@@ -1,5 +1,5 @@
-import { MODULE_ID, SETTING, EVENT_TYPE, ROLL_CATEGORY, HOOK, debugLog } from "./constants.mjs";
-import { relayRecordEvent } from "./socket.mjs";
+import { MODULE_ID, SETTING, EVENT_TYPE, ROLL_CATEGORY, HOOK, debugLog, isRecorder } from "./constants.mjs";
+import { relayRecordEvent, relayGmAction } from "./socket.mjs";
 import { describeActor, hpSnapshot } from "./actor-info.mjs";
 import { resolveAttributedActor } from "./actor-resolve.mjs";
 
@@ -61,9 +61,10 @@ function rulesVersion() {
 
 /**
  * Owns the session's in-memory state and its debounced persistence to a world setting.
- * Only ever mutated on the GM's client - recordEvent() is the single entry point every
- * client (GM included) calls; it decides locally whether to write directly or relay to
- * the GM over the socket, so capture code never has to know who the GM is.
+ * Only ever mutated on the recording client (the active GM; see isRecorder) - recordEvent()
+ * is the single entry point every client calls; it decides locally whether to write
+ * directly or relay to the recorder over the socket, so capture code never has to know who
+ * that is.
  */
 export class SessionStore {
   #data = null;
@@ -73,30 +74,33 @@ export class SessionStore {
 
   initialize() {
     // Every client loads the session for reading - players need it to view the report when
-    // the world setting allows it. Writing stays GM-only; see recordEvent/#writeNow.
+    // the world setting allows it. Writing stays with the recorder; see recordEvent/#writeNow.
     this.#data = game.settings.get(MODULE_ID, SETTING.SESSION_DATA);
     if (!game.user.isGM) return;
 
     // A fight is registered by visible activity in this session - starting it, or moving its
     // turn - never merely by existing. A combat left running from last week is never
-    // touched again, so it never claims tonight's events.
-    Hooks.on("combatStart", (combat) => this.#noteCombat(combat));
+    // touched again, so it never claims tonight's events. Every GM client sees these, so
+    // only the recorder acts on them.
+    Hooks.on("combatStart", (combat) => isRecorder() && this.#noteCombat(combat));
     Hooks.on("updateCombat", (combat, changes) => {
-      if (combat.started && ("round" in changes || "turn" in changes)) this.#noteCombat(combat);
+      if (isRecorder() && combat.started && ("round" in changes || "turn" in changes)) this.#noteCombat(combat);
     });
     Hooks.on("createCombatant", (combatant) => {
-      if (combatant.combat?.started) this.#noteCombat(combatant.combat);
+      if (isRecorder() && combatant.combat?.started) this.#noteCombat(combatant.combat);
     });
-    Hooks.on("deleteCombat", (combat) => this.#endFight(combat));
+    Hooks.on("deleteCombat", (combat) => isRecorder() && this.#endFight(combat));
   }
 
   /**
-   * Called on non-GM clients when the GM's flush propagates the world setting. The GM must
-   * never take this path: its in-memory copy is ahead of the setting between debounced
-   * flushes, so overwriting from the setting would discard events not yet written.
+   * Called on every client when the recorder's flush propagates the world setting. The
+   * recorder must never take this path: its in-memory copy is ahead of the setting between
+   * debounced flushes, so overwriting from the setting would discard events not yet written.
+   * Other GMs do take it, so a GM who becomes the recorder (the recording GM left) carries on
+   * from the latest save.
    */
   syncFromSetting(value) {
-    if (game.user.isGM) return;
+    if (isRecorder()) return;
     this.#data = value;
     Hooks.callAll(HOOK.STATE_CHANGED);
   }
@@ -152,13 +156,13 @@ export class SessionStore {
    */
   recordEvent(type, raw) {
     const payload = { type, ...raw };
-    if (game.user.isGM) this.ingestEvent(payload);
+    if (isRecorder()) this.ingestEvent(payload);
     else relayRecordEvent(payload).catch((err) => console.error(`${MODULE_ID} | Failed to relay event`, err, payload));
   }
 
-  /** GM-only. Invoked directly for the GM's own captures, and via socket relay for everyone else's. */
+  /** Recorder only. Invoked directly for its own captures, and via socket relay for everyone else's. */
   ingestEvent(payload) {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return;
     if (!this.isRecording) return this.#bufferPreSession(payload);
 
     const { type, ...raw } = payload;
@@ -274,23 +278,29 @@ export class SessionStore {
   }
 
   /**
-   * GM-only. Takes back the last `count` damage events recorded on this actor, because the
-   * damage was undone (Midi's reverse button, or its workflow undo, put the HP back). An undo
-   * isn't healing: the hit simply never counted. Stops at the first HP event on the actor that
-   * isn't pure damage, so it can never eat a heal or an earlier, unrelated change.
+   * Recorder only. Takes back the damage events for hits that were undone (Midi's reverse
+   * button, or its workflow undo, put the HP back). An undo isn't healing: the hit simply
+   * never counted. `hits` are the undone hits, oldest first, as { dmg, alt }: each is matched
+   * to the newest damage event on this actor from the same body (`alt` = a summon or wild
+   * shape credited to it) with the same amount. A familiar's undone hit never takes back
+   * its owner's own damage. Stops at the first event from that body that isn't the expected
+   * hit, so it can never eat a heal or an earlier, unrelated change.
    * Returns how many were removed.
    */
-  undoRecentDamage(targetUuid, count) {
-    if (!game.user.isGM || !this.isRecording || !(count > 0)) return 0;
+  undoRecentDamage(targetUuid, hits) {
+    if (!isRecorder() || !this.isRecording || !hits?.length) return 0;
     const target = this.#resolveActor(targetUuid);
     if (!target) return 0;
     const events = this.#data.events;
+    const wanted = [...hits].reverse(); // newest first, like the scan
     const doomed = [];
-    for (let i = events.length - 1; i >= 0 && doomed.length < count; i--) {
+    for (let i = events.length - 1; i >= 0 && wanted.length; i--) {
       const e = events[i];
       if (e.e !== EVENT_TYPE.HP || e.g !== target.uuid) continue;
-      if (!(e.dmg > 0) || e.heal > 0 || e.thp > 0) break;
+      if (!!e.alt !== !!wanted[0].alt) continue; // another body credited to the same actor
+      if (!(e.dmg > 0) || e.heal > 0 || e.thp > 0 || e.dmg !== wanted[0].dmg) break;
       doomed.push(i);
+      wanted.shift();
     }
     if (!doomed.length) return 0;
     for (const i of doomed) events.splice(i, 1); // descending, so earlier indices stay put
@@ -457,7 +467,7 @@ export class SessionStore {
    * pass/fail queue for the GM - degraded, not wrong.
    */
   queueAmendment(amendment) {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return;
     if (!this.isRecording) return this.#bufferAmendment(amendment);
     if (this.amendRoll(amendment)) return;
     setTimeout(() => {
@@ -478,7 +488,7 @@ export class SessionStore {
    * Returns true if an event was amended.
    */
   amendRoll({ actorUuid, faces, pass, tag, dc, bonus, within }, windowSeconds = 20) {
-    if (!game.user.isGM || !this.#data) return false;
+    if (!isRecorder() || !this.#data) return false;
 
     const now = this.#elapsedNow();
     const events = this.#data.events;
@@ -514,7 +524,7 @@ export class SessionStore {
    * - so without this the resolved damage would be credited to nobody.
    */
   ensureActorTracked(uuid) {
-    if (!game.user.isGM || !this.#data) return false;
+    if (!isRecorder() || !this.#data) return false;
     return !!this.#resolveActor(uuid);
   }
 
@@ -566,11 +576,14 @@ export class SessionStore {
     for (const combatant of combat.combatants) {
       const actor = combatant.actor;
       if (!actor) continue;
-      if (actor.type === "npc" && !meta.npcSeen[actor.uuid]) meta.npcSeen[actor.uuid] = actor.name;
-
       // Same roll-up as everywhere else: a wild-shaped PC is their base character, a summon
       // is its summoner.
-      const resolved = this.#resolveActor(resolveAttributedActor(actor).uuid);
+      const attributed = resolveAttributedActor(actor);
+      // Only monsters in their own right: a familiar or player-owned companion is an NPC
+      // sheet, but it is credited to its owner and must not turn up as an NPC row too.
+      if (actor.type === "npc" && attributed.uuid === actor.uuid && !meta.npcSeen[actor.uuid]) meta.npcSeen[actor.uuid] = actor.name;
+
+      const resolved = this.#resolveActor(attributed.uuid);
       if (!resolved) continue;
       const hostile = combatant.token?.disposition === CONST.TOKEN_DISPOSITIONS.HOSTILE ? 1 : 0;
       // Never downgraded: an enemy whose summon is friendly-flagged stays an enemy.
@@ -602,7 +615,8 @@ export class SessionStore {
    * `o`. Only asked when the tracker couldn't tell; the website prefers it over its own guess.
    */
   setFightOutcome(index, answer) {
-    if (!game.user.isGM || !this.#data) return;
+    if (!isRecorder()) return relayGmAction("store", "setFightOutcome", index, answer);
+    if (!this.#data) return;
     const fight = this.#data.meta.fights?.[index];
     if (!fight) return;
     fight.o = String(answer);
@@ -638,7 +652,7 @@ export class SessionStore {
    *   guild games are matched to quests and used for balance research on the website.
    */
   startSession(name, { guild = true } = {}) {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return relayGmAction("store", "startSession", name, { guild });
     this.#data = freshSessionData(name, { guild });
     this.#replayBackfill();
     this.#writeNow();
@@ -652,7 +666,8 @@ export class SessionStore {
    *   after the fact (see idle-end.mjs). Defaults to now.
    */
   endSession({ at } = {}) {
-    if (!game.user.isGM || !this.#data) return;
+    if (!isRecorder()) return relayGmAction("store", "endSession", { at });
+    if (!this.#data) return;
     this.#data.meta.end = at ?? Math.floor(Date.now() / 1000);
     this.#writeNow();
     Hooks.callAll(HOOK.SESSION_ENDED);
@@ -660,14 +675,15 @@ export class SessionStore {
   }
 
   discardSession() {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return relayGmAction("store", "discardSession");
     this.#data = null;
     this.#writeNow();
     Hooks.callAll(HOOK.STATE_CHANGED);
   }
 
   markExported() {
-    if (!game.user.isGM || !this.#data) return;
+    if (!isRecorder()) return relayGmAction("store", "markExported");
+    if (!this.#data) return;
     this.#data.meta.exported = true;
     this.#writeNow();
     Hooks.callAll(HOOK.STATE_CHANGED);
@@ -675,12 +691,12 @@ export class SessionStore {
 
   /** Public hook for other GM-only mutations (e.g. attribution resolution) to persist. */
   persist() {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return;
     this.#writeNow();
   }
 
   async #writeNow() {
-    if (!game.user.isGM) return;
+    if (!isRecorder()) return;
     await game.settings.set(MODULE_ID, SETTING.SESSION_DATA, this.#data);
   }
 }
