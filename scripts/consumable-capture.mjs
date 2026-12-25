@@ -5,6 +5,29 @@ import { resolveAttributedActor } from "./actor-resolve.mjs";
 // item (or its quantity) first and reports the use afterwards.
 const PAIR_WINDOW_MS = 2000;
 
+// Above zero while this client is importing or refreshing characters (quest-import.mjs).
+let suppressed = 0;
+
+/**
+ * Runs `fn` with drop capture off on this client. An import replaces a character's items, and
+ * "Refresh consumables" deletes and re-creates exactly the items this class watches: neither
+ * is a consumable anyone gave away or lost. The hooks below fire on the client making the
+ * change, before the change is sent, so they always fall inside the window.
+ */
+export async function withoutConsumableCapture(fn) {
+  suppressed += 1;
+  try {
+    return await fn();
+  } finally {
+    suppressed -= 1;
+  }
+}
+
+/** A change made by tooling, not by play: ours, or Champions Guild Automation's item fill-in. */
+function bookkeeping(options) {
+  return suppressed > 0 || !!options?.cgaSiteFill;
+}
+
 /**
  * Consumables used during the session (0.7), so the website can suggest what each character
  * used when the DM closes out the quest. The website matches names against the character's
@@ -29,8 +52,13 @@ export class ConsumableCapture {
 
   registerHooks() {
     Hooks.on("dnd5e.postUseActivity", (activity) => this.#onUse(activity?.item));
-    Hooks.on("preUpdateItem", (item, changes) => this.#onUpdate(item, changes));
-    Hooks.on("preDeleteItem", (item) => this.#onDelete(item));
+    // Block bodies: a "pre" hook must never return a value, or it could cancel the change.
+    Hooks.on("preUpdateItem", (item, changes, options) => {
+      if (!bookkeeping(options)) this.#onUpdate(item, changes);
+    });
+    Hooks.on("preDeleteItem", (item, options) => {
+      if (!bookkeeping(options)) this.#onDelete(item);
+    });
   }
 
   #onUse(item) {

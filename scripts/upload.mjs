@@ -76,6 +76,9 @@ export class StatsUploader {
       // Sessions started before 0.7 have no GM or guild flag of their own.
       gm: meta.gm ?? { id: game.user.id, name: game.user.name },
       guildGame: meta.cg === undefined ? null : !!meta.cg,
+      // The guild quest picked on the start dialog (0.10). With it the website links the
+      // session to that quest directly instead of working out which quest it was.
+      ...(meta.quest?.id !== undefined && meta.quest?.id !== null ? { questId: meta.quest.id } : {}),
       // A copy, so later edits to the live session (attributions settled after it ended)
       // don't change what is queued; resending after such edits is a later session-end.
       session: foundry.utils.deepClone(this.#store.data)

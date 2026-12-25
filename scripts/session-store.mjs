@@ -18,9 +18,9 @@ const BACKFILL_WINDOW_MS = 60000;
 // without ending the combat - so later events stop being credited to it.
 const FIGHT_STALE_SECONDS = 30 * 60;
 
-function freshSessionData(name, { guild = true } = {}) {
+function freshSessionData(name, { guild = true, quest = null } = {}) {
   const now = Math.floor(Date.now() / 1000);
-  return {
+  const data = {
     v: 2,
     meta: {
       id: foundry.utils.randomID(), // identifies the session to the upload receiver
@@ -48,6 +48,11 @@ function freshSessionData(name, { guild = true } = {}) {
     actors: {}, // uuid -> { n: name, t: "pc"|"npc" }
     events: []
   };
+  // The guild quest this session is for, when the GM picked one on the start dialog (0.10):
+  // { id, name, by } - the website's quest id, and the GM whose browser reports to the website.
+  // Sent with the upload so the website files the session under that quest without guessing.
+  if (quest?.id !== undefined && quest?.id !== null) data.meta.quest = { id: quest.id, name: quest.name ?? "", by: quest.by ?? game.user.id };
+  return data;
 }
 
 /** "modern" (2024 rules) or "legacy" (2014). */
@@ -650,10 +655,12 @@ export class SessionStore {
    * @param {object} [options]
    * @param {boolean} [options.guild]  A Champions Guild game (the start dialog's box). Only
    *   guild games are matched to quests and used for balance research on the website.
+   * @param {object} [options.quest]  { id, name, by }: the guild quest picked on the start
+   *   dialog, or null. The website is told when the session starts and ends (site-sync.mjs).
    */
-  startSession(name, { guild = true } = {}) {
-    if (!isRecorder()) return relayGmAction("store", "startSession", name, { guild });
-    this.#data = freshSessionData(name, { guild });
+  startSession(name, { guild = true, quest = null } = {}) {
+    if (!isRecorder()) return relayGmAction("store", "startSession", name, { guild, quest });
+    this.#data = freshSessionData(name, { guild, quest });
     this.#replayBackfill();
     this.#writeNow();
     Hooks.callAll(HOOK.SESSION_STARTED);

@@ -37,6 +37,12 @@ export const SETTING = {
   SHARE_NOTICE_SHOWN: "shareNoticeShownV2",
   UPLOAD_QUEUE: "uploadQueue",
   PROMPT_UNRESOLVED: "promptUnresolved",
+  // Quest live sessions (0.10): the link to the Champions Guild website.
+  SITE_TOKEN: "siteToken", // client scope: world settings are readable by players
+  SITE_USER: "siteUser", // client scope: who the token belongs to, for display
+  QUEST_LINK: "questLink", // world: the prepared quest and who claimed what (never the token)
+  SITE_QUEUE: "siteQueue", // world: start / end / claim calls not yet delivered to the website
+
   DEBUG: "debug"
 };
 
@@ -61,10 +67,25 @@ export const UPLOAD_KEY = "cgss_e8a077ee870590becd368204db2ea6c0d05ecab0c5a72be3
  */
 export const UPLOAD_SCHEMA = 2;
 
+/**
+ * The website's API for this module (quest live sessions, 0.10): quests, rosters, character
+ * files, claims and session start / end. Every call but `link` carries the DM's own token.
+ */
+export const SITE_API_URL = "https://championsguildrpg.com/api/foundry";
+
+/** Where a DM gets the one-time code that connects this Foundry to their website account. */
+export const SITE_CONNECT_URL = "https://championsguildrpg.com/foundry/connect";
+
+/** Champions Guild Automation: its flags mark website characters, and it makes them playable. */
+export const CGA_ID = "champions-guild-automation";
+
 export const SOCKET_ACTION = {
   RECORD_EVENT: "recordEvent",
   AMEND_ROLL: "amendRoll",
-  GM_ACTION: "gmAction"
+  GM_ACTION: "gmAction",
+  CLAIM_HELLO: "claimHello", // a player asks the recording GM which character is theirs
+  CLAIM_PICK: "claimPick", // a player's answer to "which of these is you?"
+  CLAIM_GM: "claimGm" // a GM undoes a claim or sets an owner, when not the recorder
 };
 
 /**
@@ -91,7 +112,10 @@ export const HOOK = {
   SESSION_STARTED: "cg-session-stats.sessionStarted",
   SESSION_ENDED: "cg-session-stats.sessionEnded",
   QUEUE_CHANGED: "cg-session-stats.queueChanged",
-  STATE_CHANGED: "cg-session-stats.stateChanged"
+  STATE_CHANGED: "cg-session-stats.stateChanged",
+  QUEST_CHANGED: "cg-session-stats.questChanged", // the prepared quest, or a claim on it
+  SITE_CHANGED: "cg-session-stats.siteChanged", // connected to / disconnected from the website
+  SITE_QUEUE_CHANGED: "cg-session-stats.siteQueueChanged"
 };
 
 /** Real damage or healing with nobody to credit - still counts for the recipient. */

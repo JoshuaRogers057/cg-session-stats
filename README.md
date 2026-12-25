@@ -12,7 +12,7 @@ Tracks per-character combat and d20 statistics across a play session in Foundry 
 |---|---|
 | Foundry VTT | v14 (verified 14.371) |
 | Game system | dnd5e 6.x |
-| Modules | [Midi-QOL](https://gitlab.com/tposney/midi-qol) 14 and socketlib (both required) |
+| Modules | [Midi-QOL](https://gitlab.com/tposney/midi-qol) 14 and socketlib (both required). Champions Guild Automation is recommended for Prepare Session, not required |
 
 The module refuses to initialize on any other system and reports a clear error if Midi-QOL or socketlib is missing.
 
@@ -26,9 +26,10 @@ https://github.com/JoshuaRogers057/cg-session-stats/releases/latest/download/mod
 
 ## Usage
 
-Two GM-only controls sit below the chat message box:
+Three GM-only controls sit below the chat message box:
 
 - **Start Session** — name the session and begin recording
+- **Prepare Session** — for guild quests: connect to the Champions Guild website, pick your quest and import its characters (see Guild quests below)
 - **Open Report** — the report window; the badge shows how many entries need your input
 
 **End Session** lives in the report window header rather than beside the chat box, and asks for confirmation: a stray click there would otherwise stop recording mid-game with nothing to undo it. If you forget to press it, the session ends by itself after 3 hours with no rolls (see Settings).
@@ -74,6 +75,36 @@ Some events can't be classified automatically, and rather than interrupt play th
 
 The queues update live. The stat tables refresh only when you open the window or press refresh, so they never move under you mid-read.
 
+## Guild quests (Prepare Session)
+
+For Champions Guild DMs. Everything here is optional: recording works exactly as before without it, and never waits for the website.
+
+**Connect once.** Click **Prepare Session** below the chat box. Sign in to the Champions Guild website, open `https://championsguildrpg.com/foundry/connect`, and type the code it shows into the window. The connection is kept in your browser only (a client setting), never in the world, so players cannot read it. **Disconnect** forgets it here; the website's connect page lists and removes connections.
+
+**Pick your quest.** The window lists your approved quests and the accepted sign-ups of the one you pick: player, character, level and class, the consumables brought, and whether the character is in this world and who owns it. A character not yet signed off onto the new character sheet is flagged: its file may have gaps. The quest you pick becomes the world's prepared quest.
+
+**Import.** Each character becomes an actor in an Actors folder named for the quest (a series shares one folder). A character is matched to its actor by the website character number on it, never by name.
+
+- **Import characters** — a normal quest, or part 1 of a series: characters already in the world are replaced with fresh copies. The actor itself is kept, so its owner, the player's assigned character and tokens already placed stay as they were.
+- **Import missing characters** — a later part of a series: only characters the world does not have yet are added, so everyone carries on from the last part.
+- **Refresh character** (per row) — a fresh copy of that one character, whatever the part.
+- **Refresh consumables** — for every imported character, replaces the consumables brought to this quest with the player's current picks. Nothing else on the character is touched.
+
+With [Champions Guild Automation](https://github.com/JoshuaRogers057/champions-guild-automation) 0.60.7 or later (and CAT) active, each imported character is made playable straight away: its items get their rules data and CAT's Mass Apply runs on it, with no clicks. Without it the plain website file is imported and you are told. If Mass Apply could not be run from code, the window names the characters that still need a click on the CAT shield → **Mass Apply / Update**.
+
+Imports and refreshes are never recorded as consumables dropped.
+
+**Players claim their character.** A player who joins a world with a prepared quest and owns none of its characters is sorted out by the recording GM's client:
+
+1. If their Foundry user name is one the website already knows for a player on the roster, that character is theirs at once, and the GMs are whispered.
+2. Otherwise they get a popup, "Which of these is you?", listing the unclaimed `Player — Character` rows and "I'm not on this list".
+
+A pick makes the player Owner of the actor, sets it as their character if they have none, whispers the GMs with an **Undo**, and tells the website, which remembers that Foundry name for next time (two minutes later, so an undone pick teaches it nothing). If two players pick the same character at the same moment, the first one gets it and the other is shown who is left. With no GM online the player is asked once one connects. You can set or change any owner yourself from the **Owner** column.
+
+**Start and end.** **Start Session** offers the prepared quest (preselected), your other quests, and "Not a guild quest". For a quest, the website is told when the session starts and ends, and the session's stats are filed under that quest. If the website cannot be reached you are told once, recording carries on, and it keeps trying. While a linked session records, the module asks the website once a minute (and when the world loads) whether the session is still live: if it was ended there ("End it now" on the website, or its 12-hour limit), recording ends here too and the stats are shared as usual.
+
+With two GMs logged in, the GM who connected and prepared the quest is the one whose browser talks to the website.
+
 ## Export
 
 **Export CSV** becomes available once the session has ended. It produces one stacked file of blocks: session info, party, fights, per fight, combat totals, attack rolls, saving throws, ability checks, and initiative, with NPC rows after PC rows in each block.
@@ -84,7 +115,7 @@ The queues update live. The stat tables refresh only when you open the window or
 
 When a session ends, Session Stats sends it to the Champions Guild website, where only guild admins can see it. The website rebuilds the report's tables from it, checks how well its Adventure Builder balanced each fight, links the session to the guild quest it belongs to, and suggests fill-in players and consumables used when the DM closes out the quest. There is nothing to set up and no account to create. The first time the module runs in a world it tells the GM, who can turn sharing off in the module settings.
 
-What is sent: the session and world names, the Foundry server's address, the GM's Foundry name, player and character names, classes, levels, monster stats (CR, AC, HP), every recorded roll and HP change, stat edits made during fights, consumables used, and your answer when asked how a fight ended. Nothing else about the world is sent. The upload key is built into the module (`UPLOAD_KEY` in `scripts/constants.mjs`); the website limits uploads per address and checks each one, so it doesn't need to be secret. If a session can't be sent (no internet, or the GM was logged out when it auto-ended), it is kept and sent at the next login, or within half an hour while the GM stays connected. A session that has been sent counts as exported, so starting the next one doesn't warn about it.
+What is sent: the session and world names, the guild quest picked on the start dialog (if any), the Foundry server's address, the GM's Foundry name, player and character names, classes, levels, monster stats (CR, AC, HP), every recorded roll and HP change, stat edits made during fights, consumables used, and your answer when asked how a fight ended. Nothing else about the world is sent. The upload key is built into the module (`UPLOAD_KEY` in `scripts/constants.mjs`); the website limits uploads per address and checks each one, so it doesn't need to be secret. If a session can't be sent (no internet, or the GM was logged out when it auto-ended), it is kept and sent at the next login, or within half an hour while the GM stays connected. A session that has been sent counts as exported, so starting the next one doesn't warn about it.
 
 ## Settings
 

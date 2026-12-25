@@ -85,6 +85,42 @@ export function registerSettings() {
     default: false
   });
 
+  // --- Quest live sessions (0.10) -------------------------------------------------------
+  // The DM's website token. Client scope on purpose: a world setting is sent to every
+  // player's browser. It never leaves this browser except as the Authorization header.
+  game.settings.register(MODULE_ID, SETTING.SITE_TOKEN, {
+    scope: "client",
+    config: false,
+    type: String,
+    default: ""
+  });
+
+  game.settings.register(MODULE_ID, SETTING.SITE_USER, {
+    scope: "client",
+    config: false,
+    type: String,
+    default: ""
+  });
+
+  // The prepared quest: its id and name, the roster needed for the players' "which of these
+  // is you?" popup, and who claimed what. Players read it; only GMs write it.
+  game.settings.register(MODULE_ID, SETTING.QUEST_LINK, {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: {},
+    onChange: () => Hooks.callAll(HOOK.QUEST_CHANGED)
+  });
+
+  // { items: call[] } - session start / end and claims waiting to reach the website.
+  game.settings.register(MODULE_ID, SETTING.SITE_QUEUE, {
+    scope: "world",
+    config: false,
+    type: Object,
+    default: { items: [] },
+    onChange: () => Hooks.callAll(HOOK.SITE_QUEUE_CHANGED)
+  });
+
   game.settings.register(MODULE_ID, SETTING.DEBUG, {
     name: "CGSS.Settings.Debug.Name",
     hint: "CGSS.Settings.Debug.Hint",

@@ -14,6 +14,8 @@ import { IdleEnd } from "./idle-end.mjs";
 import { StatsUploader } from "./upload.mjs";
 import { FightOutcomePrompt } from "./outcome-prompt.mjs";
 import { UnresolvedPrompt } from "./unresolved-prompt.mjs";
+import { SiteSync } from "./site-sync.mjs";
+import { Claims } from "./claims.mjs";
 
 Hooks.once("init", () => {
   registerSettings();
@@ -88,12 +90,22 @@ function initializeModule() {
   // Before IdleEnd, so a session that auto-ends at login is uploaded like any other.
   new StatsUploader(store).registerHooks();
 
+  // Quest live sessions: tells the Champions Guild website when a linked session starts and
+  // ends, and ends the local one when the website says so. After the uploader, so a session
+  // ended from the website is uploaded like any other. Recording never waits for it.
+  const siteSync = new SiteSync(store);
+  siteSync.registerHooks();
+  // Players claiming their quest character (the popup on their side, the checks on the GM's).
+  const claims = new Claims(siteSync);
+
   // Last: it may end a session left running since a previous login, and the controls above
   // should already be listening for that.
   new IdleEnd(store).registerHooks();
 
   const mod = game.modules.get(MODULE_ID);
-  mod.api = { store, attribution, hpCapture };
+  mod.api = { store, attribution, hpCapture, siteSync, claims };
+  // After the api is set: the socket handlers reach `claims` through it.
+  claims.registerHooks();
 
   console.log(`${MODULE_ID} | Initialized`);
 }

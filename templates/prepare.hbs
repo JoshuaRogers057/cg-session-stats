@@ -1,0 +1,127 @@
+{{!-- Prepare Session: connect to the Champions Guild website, pick a quest, import its
+      characters. One root element, as ApplicationV2 requires of every part. --}}
+<div class="cgss-prepare-body">
+  <section class="cgss-prepare-site">
+    {{#if connected}}
+      <span class="cgss-prepare-who">
+        <i class="fa-solid fa-link"></i>
+        {{connectedLabel}}
+      </span>
+      <button type="button" data-cgss-action="disconnect" {{#if busy}}disabled{{/if}}>
+        <i class="fa-solid fa-link-slash"></i> {{localize "CGSS.Prepare.Disconnect"}}
+      </button>
+    {{else}}
+      <p class="cgss-hint">{{{connectHint}}}</p>
+      <div class="cgss-prepare-connect">
+        <input type="text" name="cgssCode" placeholder="ABCD-EFGH" autocomplete="off" spellcheck="false">
+        <button type="button" data-cgss-action="connect" {{#if busy}}disabled{{/if}}>
+          <i class="fa-solid fa-link"></i> {{localize "CGSS.Prepare.Connect"}}
+        </button>
+      </div>
+    {{/if}}
+  </section>
+
+  {{#if revoked}}
+    <p class="cgss-prepare-warning"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "CGSS.Prepare.Revoked"}}</p>
+  {{/if}}
+  {{#if error}}
+    <p class="cgss-prepare-warning"><i class="fa-solid fa-triangle-exclamation"></i> {{error}}</p>
+  {{/if}}
+  {{#if busy}}
+    <p class="cgss-prepare-busy"><i class="fa-solid fa-spinner fa-spin"></i> {{busy}}</p>
+  {{/if}}
+
+  {{#if showQuests}}
+    <section class="cgss-prepare-quest">
+      <label>{{localize "CGSS.Prepare.Quest"}}</label>
+      <select data-cgss-action="selectQuest" {{#if busy}}disabled{{/if}}>
+        <option value="">{{localize "CGSS.Prepare.NoQuest"}}</option>
+        {{#each quests}}
+          <option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>
+        {{/each}}
+      </select>
+      <button type="button" data-cgss-action="reload" title="{{localize "CGSS.Prepare.Reload"}}" {{#if reloadDisabled}}disabled{{/if}}>
+        <i class="fa-solid fa-arrows-rotate"></i>
+      </button>
+    </section>
+  {{/if}}
+
+  {{#if quest}}
+    <section class="cgss-prepare-roster">
+      <h3>{{quest.name}}</h3>
+      <div class="cgss-header-stats">
+        {{#if quest.when}}<span><i class="fa-solid fa-calendar"></i> {{quest.when}}</span>{{/if}}
+        {{#if quest.series}}<span><i class="fa-solid fa-layer-group"></i> {{quest.series}}</span>{{/if}}
+        {{#if quest.stateLabel}}<span><i class="fa-solid fa-circle-info"></i> {{quest.stateLabel}}</span>{{/if}}
+        {{#if quest.consumablesOpen}}<span><i class="fa-solid fa-flask"></i> {{localize "CGSS.Prepare.ConsumablesOpen"}}</span>{{/if}}
+      </div>
+      {{#if quest.laterPart}}<p class="cgss-hint">{{localize "CGSS.Prepare.LaterPartHint"}}</p>{{/if}}
+      {{#unless automation}}
+        <p class="cgss-prepare-warning"><i class="fa-solid fa-triangle-exclamation"></i> {{localize "CGSS.Prepare.NoAutomation"}}</p>
+      {{/unless}}
+      {{#if stale}}<p class="cgss-hint">{{localize "CGSS.Prepare.Stale"}}</p>{{/if}}
+
+      <table class="cgss-table cgss-prepare-table">
+        <thead>
+          <tr>
+            <th>{{localize "CGSS.Prepare.Col.Player"}}</th>
+            <th>{{localize "CGSS.Prepare.Col.Character"}}</th>
+            <th>{{localize "CGSS.Prepare.Col.State"}}</th>
+            <th>{{localize "CGSS.Prepare.Col.Owner"}}</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {{#each rows}}
+            <tr>
+              <td>{{this.playerName}}</td>
+              <td>
+                {{#unless this.sheetReady}}
+                  <i class="fa-solid fa-triangle-exclamation cgss-prepare-flag" data-tooltip="{{localize "CGSS.Prepare.SheetNotReady"}}"></i>
+                {{/unless}}
+                <strong>{{this.characterName}}</strong>
+                {{#if this.classLine}}<span class="cgss-prepare-sub">{{this.classLine}}</span>{{/if}}
+                {{#if this.consumables}}<div class="cgss-prepare-sub"><i class="fa-solid fa-flask"></i> {{this.consumables}}</div>{{/if}}
+                {{#unless this.sheetReady}}<div class="cgss-prepare-note cgss-prepare-note-warn">{{localize "CGSS.Prepare.SheetNotReady"}}</div>{{/unless}}
+                {{#if this.note}}<div class="cgss-prepare-note cgss-prepare-note-{{this.noteLevel}}">{{this.note}}</div>{{/if}}
+              </td>
+              <td class="cgss-prepare-state cgss-prepare-state-{{this.state}}">{{this.stateLabel}}</td>
+              <td>
+                {{#if this.inWorld}}
+                  <select data-cgss-action="assignOwner" data-character="{{this.characterId}}" {{#if this.locked}}disabled{{/if}}>
+                    <option value="">{{localize "CGSS.Prepare.Nobody"}}</option>
+                    {{#each this.users}}
+                      <option value="{{this.id}}" {{#if this.selected}}selected{{/if}}>{{this.name}}</option>
+                    {{/each}}
+                  </select>
+                {{/if}}
+              </td>
+              <td>
+                {{#if this.canFetch}}
+                  <button type="button" data-cgss-action="refreshCharacter" data-character="{{this.characterId}}"
+                          data-tooltip="{{localize "CGSS.Prepare.RefreshCharacterHint"}}" {{#if this.locked}}disabled{{/if}}>
+                    <i class="fa-solid fa-user-pen"></i> {{#if this.inWorld}}{{localize "CGSS.Prepare.RefreshCharacter"}}{{else}}{{localize "CGSS.Prepare.ImportOne"}}{{/if}}
+                  </button>
+                {{/if}}
+              </td>
+            </tr>
+          {{else}}
+            <tr><td colspan="5">{{localize "CGSS.Prepare.EmptyRoster"}}</td></tr>
+          {{/each}}
+        </tbody>
+      </table>
+
+      <div class="cgss-header-actions">
+        <button type="button" data-cgss-action="import" {{#unless canImport}}disabled{{/unless}}>
+          <i class="fa-solid fa-file-import"></i> {{importLabel}}
+        </button>
+        <button type="button" data-cgss-action="refreshConsumables" data-tooltip="{{localize "CGSS.Prepare.RefreshConsumablesHint"}}" {{#unless canRefresh}}disabled{{/unless}}>
+          <i class="fa-solid fa-flask"></i> {{localize "CGSS.Prepare.RefreshConsumables"}}
+        </button>
+        <button type="button" data-cgss-action="clearQuest" data-tooltip="{{localize "CGSS.Prepare.ClearHint"}}" {{#if busy}}disabled{{/if}}>
+          <i class="fa-solid fa-xmark"></i> {{localize "CGSS.Prepare.Clear"}}
+        </button>
+      </div>
+    </section>
+  {{/if}}
+</div>

@@ -20,6 +20,9 @@ export function registerSocket() {
   socket.register(SOCKET_ACTION.RECORD_EVENT, _gmRecordEvent);
   socket.register(SOCKET_ACTION.AMEND_ROLL, _gmAmendRoll);
   socket.register(SOCKET_ACTION.GM_ACTION, _gmAction);
+  socket.register(SOCKET_ACTION.CLAIM_HELLO, _gmClaimHello);
+  socket.register(SOCKET_ACTION.CLAIM_PICK, _gmClaimPick);
+  socket.register(SOCKET_ACTION.CLAIM_GM, _gmClaimGm);
   return true;
 }
 
@@ -98,4 +101,55 @@ function _gmAction({ target, method, args } = {}) {
   const obj = api?.[target];
   if (typeof obj?.[method] !== "function") return;
   return obj[method](...(Array.isArray(args) ? args : []));
+}
+
+// --- Claiming a character (claims.mjs) ---------------------------------------------------
+
+/**
+ * A player asks the recording GM which quest character is theirs. Rejects when no GM is
+ * connected (socketlib has nobody to deliver to); the caller tries again later.
+ */
+export function claimHello() {
+  if (!socket) return Promise.reject(new Error("socket not ready"));
+  return socket.executeAsGM(SOCKET_ACTION.CLAIM_HELLO);
+}
+
+/** A player's answer to the popup. `characterId` null: "I'm not on this list". */
+export function claimPick(questId, characterId) {
+  if (!socket) return Promise.reject(new Error("socket not ready"));
+  return socket.executeAsGM(SOCKET_ACTION.CLAIM_PICK, { questId, characterId });
+}
+
+/**
+ * A GM undoes a claim or sets an owner from the roster. Done by the recorder, like every
+ * other claim change, so two changes can never cross. Resolves to the handler's answer.
+ */
+export function claimGm(payload) {
+  const claims = game.modules.get(MODULE_ID).api?.claims;
+  if (!game.user.isGM || !claims) return Promise.resolve(null);
+  if (game.user.isActiveGM) return claims.gmAction(payload);
+  return toRecorder(SOCKET_ACTION.CLAIM_GM, payload);
+}
+
+// The existing handlers above only ask "is the sender a GM?". These are sent by players, so
+// each is given the sender's own id as socketlib reports it - never an id from the message -
+// and claims.mjs checks the choice against the quest before anything changes.
+function _gmClaimHello() {
+  const claims = game.modules.get(MODULE_ID).api?.claims;
+  const userId = this?.socketdata?.userId;
+  if (!claims || !userId) return { status: "retry" };
+  return claims.hello(userId);
+}
+
+function _gmClaimPick(payload) {
+  const claims = game.modules.get(MODULE_ID).api?.claims;
+  const userId = this?.socketdata?.userId;
+  if (!claims || !userId) return { ok: false, reason: "retry" };
+  return claims.pick(userId, payload);
+}
+
+function _gmClaimGm(payload) {
+  const sender = game.users.get(this?.socketdata?.userId);
+  if (!sender?.isGM) return debugLog("Refused a claim change from a non-GM", sender?.name);
+  return game.modules.get(MODULE_ID).api?.claims?.gmAction(payload) ?? null;
 }

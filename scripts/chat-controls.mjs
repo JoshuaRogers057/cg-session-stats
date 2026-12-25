@@ -2,6 +2,7 @@ import { HOOK, debugLog } from "./constants.mjs";
 import { openStartSessionDialog } from "./session-dialog.mjs";
 import { exportSessionCSV } from "./csv-export.mjs";
 import { openReport } from "./report-app.mjs";
+import { openPrepare } from "./prepare-app.mjs";
 
 export function registerChatControls(store, attribution) {
   // GM-only: the session lifecycle is theirs, and players launch the report from the
@@ -34,6 +35,7 @@ function injectControls(html, store, attribution) {
   // report window instead, behind the deliberate act of opening it.
   bar.innerHTML = `
     <button type="button" data-cgss-action="start"><i class="fa-solid fa-circle-play"></i> Start Session</button>
+    <button type="button" data-cgss-action="prepare" title="${foundry.utils.escapeHTML(game.i18n.localize("CGSS.Prepare.ButtonHint"))}"><i class="fa-solid fa-clipboard-list"></i> ${foundry.utils.escapeHTML(game.i18n.localize("CGSS.Prepare.Button"))}</button>
     <button type="button" data-cgss-action="report">
       <i class="fa-solid fa-chart-column"></i> Open Report
       <span class="cgss-badge" hidden></span>
@@ -43,6 +45,8 @@ function injectControls(html, store, attribution) {
   else html.appendChild(bar);
 
   bar.querySelector('[data-cgss-action="start"]').addEventListener("click", () => startSessionFlow(store, attribution));
+  // Stays up while recording too: a late sign-up, an owner to set, consumables to refresh.
+  bar.querySelector('[data-cgss-action="prepare"]').addEventListener("click", () => openPrepare());
   bar.querySelector('[data-cgss-action="report"]').addEventListener("click", () => openReport(store, attribution));
 
   refreshControls(store, attribution);

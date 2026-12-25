@@ -190,3 +190,141 @@
 .cgss-unresolved .cgss-source-select {
   flex: 1;
 }
+
+/* Three buttons under the chat box since 0.10 (Start, Prepare, Report): let them wrap. */
+.cgss-controls {
+  flex-wrap: wrap;
+}
+
+.cgss-controls button {
+  white-space: nowrap;
+}
+
+/* Prepare Session (prepare-app.mjs) */
+.cgss-prepare .cgss-prepare-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cgss-prepare .cgss-prepare-site,
+.cgss-prepare .cgss-prepare-connect,
+.cgss-prepare .cgss-prepare-quest {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cgss-prepare .cgss-prepare-site {
+  flex-wrap: wrap;
+}
+
+.cgss-prepare .cgss-prepare-who {
+  flex: 1;
+}
+
+.cgss-prepare .cgss-prepare-site button,
+.cgss-prepare .cgss-prepare-connect button,
+.cgss-prepare .cgss-prepare-quest button,
+.cgss-prepare .cgss-prepare-table button,
+.cgss-prepare .cgss-header-actions button {
+  width: auto;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.cgss-prepare .cgss-prepare-connect input {
+  width: 12em;
+  flex: 0 0 auto;
+  text-transform: uppercase;
+}
+
+.cgss-prepare .cgss-prepare-quest select {
+  flex: 1;
+  min-width: 0;
+}
+
+.cgss-prepare .cgss-prepare-warning {
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--color-level-warning, #ee9b3a);
+  border-radius: 4px;
+}
+
+.cgss-prepare .cgss-prepare-busy {
+  margin: 0;
+  opacity: 0.85;
+}
+
+.cgss-prepare .cgss-prepare-table th {
+  cursor: default;
+}
+
+.cgss-prepare .cgss-prepare-table td {
+  vertical-align: top;
+}
+
+.cgss-prepare .cgss-prepare-table select {
+  width: 100%;
+  min-width: 8em;
+}
+
+.cgss-prepare .cgss-prepare-sub {
+  font-size: 0.85em;
+  opacity: 0.75;
+  margin-left: 4px;
+}
+
+.cgss-prepare div.cgss-prepare-sub {
+  margin-left: 0;
+}
+
+.cgss-prepare .cgss-prepare-flag,
+.cgss-prepare .cgss-prepare-note-warn {
+  color: var(--color-level-warning, #ee9b3a);
+}
+
+.cgss-prepare .cgss-prepare-note {
+  font-size: 0.85em;
+}
+
+.cgss-prepare .cgss-prepare-note-error {
+  color: var(--color-level-error, #a92222);
+}
+
+.cgss-prepare .cgss-prepare-state-missing {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+/* "Which of these is you?" (claims.mjs) and the GM's whisper about it */
+.cgss-claim .cgss-claim-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.cgss-claim .cgss-claim-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--color-border-light-2, #782e22);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.cgss-claim .cgss-claim-option input {
+  flex: 0 0 auto;
+}
+
+.cgss-claim .cgss-claim-notice {
+  color: var(--color-level-warning, #ee9b3a);
+}
+
+.cgss-claim-card button {
+  width: auto;
+}
